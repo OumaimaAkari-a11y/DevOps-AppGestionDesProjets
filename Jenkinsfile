@@ -1,11 +1,10 @@
 pipeline {
     agent any
-
+    tools { maven 'M2_HOME' }
     stages {
         stage('Checkout') {
             steps {
-                git branch: 'main',
-                    url: 'https://github.com/OumaimaAkari-a11y/DevOps-AppGestionDesProjets.git'
+                checkout scm
             }
         }
         stage('Compile') {
