@@ -5,7 +5,7 @@ pipeline {
     options { timeout(time: 45, unit: 'MINUTES') }
 
     environment {
-        REGISTRY_USER = 'TON_USER_DOCKERHUB'
+        REGISTRY_USER = 'oumaimaakari'
         IMAGE_LOCAL   = 'backend-app:latest'
         IMAGE_REMOTE  = "${REGISTRY_USER}/backend-app:latest"
         NETWORK       = 'devops-net'
