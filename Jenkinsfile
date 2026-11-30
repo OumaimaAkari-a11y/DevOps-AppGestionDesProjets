@@ -8,7 +8,6 @@ pipeline {
         REGISTRY_USER = 'oumaimaakari'
         IMAGE_LOCAL   = 'backend-app:latest'
         IMAGE_REMOTE  = "${REGISTRY_USER}/backend-app:latest"
-        NETWORK       = 'devops-net'
     }
 
     stages {
@@ -43,55 +42,32 @@ pipeline {
             }
         }
 
-        stage('Déploiement MySQL') {
+        stage('Déploiement Compose') {
             steps {
                 sh '''
-                    docker network create devops-net || true
-                    docker rm -f mysql || true
-                    docker run -d --name mysql --network devops-net \
-                      -e MYSQL_ROOT_PASSWORD=root \
-                      -e MYSQL_DATABASE=test_db \
-                      -v mysql-data:/var/lib/mysql \
-                      -p 3306:3306 mysql:8.0
+                    docker rm -f mysql backend-app mysql-db backend frontend || true
+                    docker compose down || true
+                    docker compose up -d --build
                 '''
-                sh '''
-                    for i in $(seq 1 90); do
-                      if docker exec mysql mysqladmin ping -h 127.0.0.1 -uroot -proot --silent; then
-                        echo "MySQL prêt"; exit 0
-                      fi
-                      echo "Attente de MySQL ($i/90)..."; sleep 10
-                    done
-                    echo "MySQL n'a pas démarré"; exit 1
-                '''
-            }
-        }
-
-        stage('Déploiement backend-app') {
-            steps {
-                sh 'docker stop backend-app || true'
-                sh 'docker rm backend-app || true'
-                sh "docker pull ${IMAGE_REMOTE}"
-                sh """
-                    docker run -d --name backend-app --network ${NETWORK} \
-                      -p 8089:8080 \
-                      -e SPRING_DATASOURCE_URL='jdbc:mysql://mysql:3306/test_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true' \
-                      -e SPRING_DATASOURCE_USERNAME=root \
-                      -e SPRING_DATASOURCE_PASSWORD=root \
-                      ${IMAGE_REMOTE}
-                """
             }
         }
 
         stage('Vérification') {
             steps {
-                sh 'docker ps'
+                sh 'docker compose ps'
                 sh '''
-                    for i in $(seq 1 18); do
-                      docker logs backend-app 2>&1 | grep -q "Started" && break
+                    ok=0
+                    for i in $(seq 1 30); do
+                      if docker logs backend 2>&1 | grep -q "Started"; then ok=1; break; fi
                       sleep 5
                     done
+                    if [ "$ok" != "1" ]; then
+                      echo "Backend non démarré"
+                      docker logs backend
+                      exit 1
+                    fi
+                    curl -s -o /dev/null -w "Frontend HTTP %{http_code}\\n" http://localhost:4200/
                 '''
-                sh 'docker logs backend-app'
             }
         }
     }
