@@ -5,56 +5,6 @@ pipeline {
     options { timeout(time: 45, unit: 'MINUTES') }
 
     environment {
-        REGISTRY_USER = 'oumaimaakari'
-        IMAGE_LOCAL   = 'backend-app:latest'
-        IMAGE_REMOTE  = "${REGISTRY_USER}/backend-app:latest"
-    }
-
-    stages {
-        stage('Checkout Git') {
-            steps { checkout scm }
-        }
-
-        stage('Build & Test Maven') {
-            steps {
-                dir('backend') {
-                    sh 'mvn clean package -DskipTests'
-                }
-            }
-        }
-
-        stage('Docker Build') {
-            steps {
-                sh "docker build -t ${IMAGE_LOCAL} ./backend"
-            }
-        }
-
-        stage('Docker Push') {
-            steps {
-                withCredentials([usernamePassword(credentialsId: 'registry-creds',
-                                                  usernameVariable: 'REG_USER',
-                                                  passwordVariable: 'REG_PASS')]) {
-                    sh 'echo "$REG_PASS" | docker login -u "$REG_USER" --password-stdin'
-                    sh "docker tag ${IMAGE_LOCAL} ${IMAGE_REMOTE}"
-                    sh "docker push ${IMAGE_REMOTE}"
-                    sh 'docker logout'
-                }
-            }
-        }
-
-        stage('Déploiement Compose') {
-            steps {
-                sh '''
-                    docker rm -f mysql backend-app mysql-db backend frontend || true
-                    docker compose down || true
-                    docker compose up -d --build
-pipeline {
-    agent any
-    tools { maven 'M2_HOME' }
-
-    options { timeout(time: 45, unit: 'MINUTES') }
-
-    environment {
         REGISTRY_USER  = 'oumaimaakari'
         IMAGE_LOCAL    = 'backend-app:latest'
         IMAGE_REMOTE   = "${REGISTRY_USER}/backend-app:latest"
@@ -109,7 +59,7 @@ pipeline {
                           -e MYSQL_DATABASE=${MYSQL_DB} \
                           -p 3306:3306 \
                           -v mysql_data:/var/lib/mysql \
-                          mysql:8
+                          mysql:8.0
                     fi
 
                     echo "Attente de MySQL..."
