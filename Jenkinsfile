@@ -2,23 +2,14 @@ pipeline {
     agent any
     tools { maven 'M2_HOME' }
 
-    options { timeout(time: 45, unit: 'MINUTES') }
-
-    environment {
-        REGISTRY_USER  = 'oumaimaakari'
-        IMAGE_LOCAL    = 'backend-app:latest'
-        IMAGE_REMOTE   = "${REGISTRY_USER}/backend-app:latest"
-        NETWORK        = 'app-net'
-        MYSQL_ROOT_PWD = 'root'
-        MYSQL_DB       = 'test_db'
-    }
+    options { timeout(time: 30, unit: 'MINUTES') }
 
     stages {
         stage('Checkout Git') {
             steps { checkout scm }
         }
 
-        stage('Build & Test Maven') {
+        stage('Build Maven') {
             steps {
                 dir('backend') {
                     sh 'mvn clean package -DskipTests'
@@ -26,80 +17,35 @@ pipeline {
             }
         }
 
-        stage('Docker Build') {
-            steps {
-                sh 'docker build -t ${IMAGE_LOCAL} ./backend'
-            }
-        }
-
-        stage('Docker Push') {
-            steps {
-                withCredentials([usernamePassword(credentialsId: 'registry-creds',
-                                                  usernameVariable: 'REG_USER',
-                                                  passwordVariable: 'REG_PASS')]) {
-                    sh '''
-                        echo "$REG_PASS" | docker login -u "$REG_USER" --password-stdin
-                        docker tag ${IMAGE_LOCAL} ${IMAGE_REMOTE}
-                        docker push ${IMAGE_REMOTE}
-                    '''
-                }
-            }
-        }
-
-        stage('Déploiement MySQL') {
+        // ===== NOUVEAU STAGE : déploiement avec docker-compose =====
+        stage('Deploy Docker Compose') {
             steps {
                 sh '''
-                    docker network create ${NETWORK} || true
+                    # docker-compose (v1) ou docker compose (v2)
+                    if command -v docker-compose >/dev/null 2>&1; then DC="docker-compose"; else DC="docker compose"; fi
 
-                    if [ -z "$(docker ps -q -f name=^mysql$)" ]; then
-                        docker rm -f mysql || true
-                        docker run -d --name mysql \
-                          --network ${NETWORK} \
-                          -e MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PWD} \
-                          -e MYSQL_DATABASE=${MYSQL_DB} \
-                          -p 3306:3306 \
-                          -v mysql_data:/var/lib/mysql \
-                          mysql:8.0
-                    fi
+                    # nettoyage d'un éventuel ancien déploiement
+                    $DC down || true
+                    docker rm -f backend mysql-db || true
 
-                    echo "Attente de MySQL..."
-                    for i in $(seq 1 30); do
-                        docker exec mysql mysqladmin ping -uroot -p${MYSQL_ROOT_PWD} --silent && break
-                        sleep 3
-                    done
+                    # déploiement de la base + du backend
+                    $DC up -d --build db backend
+                    $DC ps
                 '''
             }
         }
 
-        stage('Déploiement backend-app') {
-            steps {
-                sh '''
-                    docker stop backend-app || true
-                    docker rm backend-app || true
-
-                    docker pull ${IMAGE_REMOTE}
-
-                    docker run -d --name backend-app \
-                      --network ${NETWORK} \
-                      -p 8081:8080 \
-                      -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/${MYSQL_DB}?useSSL=false&allowPublicKeyRetrieval=true" \
-                      -e SPRING_DATASOURCE_USERNAME=root \
-                      -e SPRING_DATASOURCE_PASSWORD=${MYSQL_ROOT_PWD} \
-                      ${IMAGE_REMOTE}
-                '''
-            }
-        }
-
-        stage('Vérification') {
+        stage('Verify Deployment (logs)') {
             steps {
                 sh '''
                     ok=0
                     for i in $(seq 1 30); do
-                        if docker logs backend-app 2>&1 | grep -q "Started"; then ok=1; break; fi
+                        if docker logs backend 2>&1 | grep -q "Started BackendApplication"; then ok=1; break; fi
                         sleep 5
                     done
                     docker ps
-                    docker logs backend-app
+                    echo "===== docker logs backend ====="
+                    docker logs --tail 60 backend
                     if [ "$ok" != "1" ]; then
                         echo "Backend non démarré"
                         exit 1
@@ -107,11 +53,24 @@ pipeline {
                 '''
             }
         }
+
+        stage('Test Endpoint') {
+            steps {
+                sh '''
+                    # appel depuis l'intérieur du conteneur (fonctionne même si Jenkins est lui-même dans Docker)
+                    RESP=$(docker exec backend wget -qO- http://localhost:8080/entreprise/all)
+                    echo "Réponse /entreprise/all : $RESP"
+                    echo "$RESP" | grep -q '^[[]'
+                '''
+            }
+        }
     }
 
     post {
-        always  { sh 'docker logout || true' }
-        success { echo 'Pipeline CD terminé avec succès' }
-        failure { echo 'Échec du pipeline' }
+        success { echo 'Déploiement réussi : http://<ip-serveur>:8089/entreprise/all' }
+        failure {
+            echo 'Échec du déploiement'
+            sh 'docker logs --tail 100 backend || true'
+        }
     }
 }

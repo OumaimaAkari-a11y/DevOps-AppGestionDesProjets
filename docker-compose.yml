@@ -2,6 +2,7 @@ services:
   db:
     image: mysql:8.0
     container_name: mysql-db
+    restart: always
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: test_db
@@ -18,8 +19,10 @@ services:
 
   backend:
     build: ./backend
-    container_name: backend
+    container_name: backend             # => docker logs backend
+    restart: on-failure
     environment:
+      # "db" = nom du service MySQL (et non localhost)
       SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/test_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: root
@@ -27,7 +30,7 @@ services:
       - "8089:8080"                     # 8080 est déjà pris par Jenkins
     depends_on:
       db:
-        condition: service_healthy      # backend après la base
+        condition: service_healthy      # backend démarre après la base
     networks:
       - app-net
 
@@ -37,7 +40,7 @@ services:
     ports:
       - "4200:80"
     depends_on:
-      - backend                         # frontend après le backend
+      - backend
     networks:
       - app-net
 
